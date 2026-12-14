@@ -495,9 +495,19 @@ Da 3 a 11 lettere.
 
 <div class="field">
 
-<label>Frase</label>
+<label>Frase di esempio</label>
 
-<textarea id="example"></textarea>
+<textarea id="example" placeholder="Scrivi una frase che mostri l'uso della parola."></textarea>
+
+</div>
+
+<div class="field">
+
+<label>Idioms & Expressions (facoltativo)</label>
+
+<textarea id="idioms" placeholder="Es. break the ice = rompere il ghiaccio\nAggiungi una spiegazione o un esempio per ogni espressione."></textarea>
+
+<small class="sub">Inserisci modi di dire, espressioni idiomatiche e significato. Puoi andare a capo per separarli.</small>
 
 </div>
 
@@ -927,6 +937,9 @@ x.translation || "";
 document.getElementById("example").value =
 x.example || "";
 
+document.getElementById("idioms").value =
+x.idioms || "";
+
 }
 
 
@@ -1086,6 +1099,9 @@ document.getElementById("translation").value;
 const example =
 document.getElementById("example").value;
 
+const idioms =
+document.getElementById("idioms").value;
+
 
 /* CONTROLLO PAROLA */
 
@@ -1116,6 +1132,22 @@ return;
 
 }
 
+// Verifica che la parola pubblicata sia una voce lessicale
+// nella lingua selezionata. In caso di errore di rete non pubblica.
+pub.textContent = "Verifica della parola nel dizionario...";
+const teacherWordCheck = await isDictionaryWord(w, language);
+
+if(teacherWordCheck === false){
+  pub.className = "message error";
+  pub.textContent = "La parola non risulta nel dizionario della lingua selezionata. Controlla ortografia e lingua.";
+  return;
+}
+
+if(teacherWordCheck === null){
+  pub.className = "message error";
+  pub.textContent = "Non riesco a consultare il dizionario. Verifica la connessione e riprova: la parola non è stata pubblicata.";
+  return;
+}
 
 pub.textContent =
 "Salvataggio in corso...";
@@ -1172,7 +1204,8 @@ word:w,
 language:language,
 definition:definition,
 translation:translation,
-example:example
+example:example,
+idioms:idioms
 });
 
 }else{
@@ -1185,7 +1218,8 @@ word:w,
 language:language,
 definition:definition,
 translation:translation,
-example:example
+example:example,
+idioms:idioms
 })
 .eq("id",existing.data.id);
 
@@ -1541,51 +1575,49 @@ const dictionarySites = {
 
 async function isDictionaryWord(word, language){
   const site = dictionarySites[language];
-
   if(!site) return null;
 
-  const cacheKey = site + ":" + word.toLocaleLowerCase();
-
-  if(dictionaryCache.has(cacheKey)){
-    return dictionaryCache.get(cacheKey);
-  }
+  const normalized = word.toLocaleLowerCase();
+  const cacheKey = site + ":" + normalized;
+  if(dictionaryCache.has(cacheKey)) return dictionaryCache.get(cacheKey);
 
   const url =
     "https://" + site + ".wiktionary.org/w/api.php" +
     "?action=query&format=json&origin=*&redirects=1" +
     "&prop=categories&cllimit=max&titles=" +
-    encodeURIComponent(word.toLocaleLowerCase());
+    encodeURIComponent(normalized);
 
   try{
     const response = await fetch(url);
-
-    if(!response.ok){
-      throw new Error("Dictionary request failed: " + response.status);
-    }
+    if(!response.ok) throw new Error("Dictionary request failed: " + response.status);
 
     const data = await response.json();
     const pages = Object.values(data?.query?.pages || {});
-    const existingPage = pages.find(page => !("missing" in page));
+    const page = pages.find(item => !("missing" in item));
+    if(!page){
+      dictionaryCache.set(cacheKey, false);
+      return false;
+    }
 
-    const categoryNames = (existingPage?.categories || [])
-      .map(category => category.title.toLocaleLowerCase());
+    const categories = (page.categories || []).map(item => item.title.toLocaleLowerCase());
 
-    // Accetta voci con una categoria grammaticale e scarta
-    // quelle classificate come nomi propri o abbreviazioni.
-    const forbiddenCategory =
-      /proper nouns?|abbreviations?|acronyms?|initialisms?|nomi propri|abbreviazioni|sigle|nombres propios|abreviaturas|acrónimos/i;
+    // Considera le categorie grammaticali della lingua selezionata.
+    const languagePatterns = {
+      "English": /english/i,
+      "Italiano": /italian|italiano|italiana|italiani|italiane/i,
+      "Español": /spanish|español|espanol/i
+    };
+    const languageCategories = categories.filter(category => languagePatterns[language].test(category));
 
-    const lexicalCategory =
-      /nouns?|noun forms?|verbs?|verb forms?|adjectives?|adverbs?|interjections?|pronouns?|prepositions?|conjunctions?|determiners?|numerals?|sostantivi?|nomi|verbi|aggettivi|avverbi|interiezioni|pronomi|preposizioni|congiunzioni|numerali|sustantivos?|verbos|adjetivos?|adverbios|interjecciones|pronombres|preposiciones|conjunciones|determinantes|numerales/i;
+    const forbidden = /proper nouns?|abbreviations?|acronyms?|initialisms?|nomi propri|abbreviazioni|sigle|nombres propios|abreviaturas|acrónimos/i;
+    const lexical = /nouns?|noun forms?|verbs?|verb forms?|adjectives?|adverbs?|interjections?|pronouns?|prepositions?|conjunctions?|determiners?|numerals?|sostantivi?|nomi comuni|verbi|aggettivi|avverbi|interiezioni|pronomi|preposizioni|congiunzioni|numerali|sustantivos?|verbos|adjetivos?|adverbios|interjecciones|pronombres|preposiciones|conjunciones|determinantes|numerales/i;
 
-    const valid =
-      !!existingPage &&
-      !categoryNames.some(category => forbiddenCategory.test(category)) &&
-      categoryNames.some(category => lexicalCategory.test(category));
+    const hasLexicalEntry = languageCategories.some(category => lexical.test(category));
+    const onlyForbidden = languageCategories.length > 0 && languageCategories.every(category => forbidden.test(category));
+    const valid = hasLexicalEntry && !onlyForbidden;
 
     dictionaryCache.set(cacheKey, valid);
     return valid;
-
   }catch(error){
     console.error("Errore controllo dizionario:", error);
     return null;
@@ -1695,6 +1727,13 @@ result.innerHTML=
     <section class="result-section">
       <span class="result-label">Example</span>
       <div class="result-content result-example">${E(S.x.example)}</div>
+    </section>
+  ` : ""}
+
+  ${S.x.idioms ? `
+    <section class="result-section">
+      <span class="result-label">Idioms & Expressions</span>
+      <div class="result-content">${E(S.x.idioms)}</div>
     </section>
   ` : ""}
 </div>

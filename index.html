@@ -40,9 +40,110 @@ button{
   max-width:850px;
   margin:25px auto
 }
-.student{
+#student .card.student{
   text-align:center;
-  max-width:620px
+  max-width:700px;
+  padding:clamp(20px,4vw,34px);
+  border:1px solid #e5e7eb;
+  border-radius:20px;
+  box-shadow:0 12px 32px rgba(15,23,42,.07)
+}
+#student h1{
+  margin:10px 0 6px;
+  letter-spacing:.04em;
+  font-size:clamp(25px,4vw,34px)
+}
+#student #lang{
+  display:inline-block;
+  padding:6px 12px;
+  border-radius:999px;
+  background:#eef2ff;
+  color:#3730a3;
+  font-weight:700
+}
+#setup{
+  margin:24px auto 4px;
+  max-width:390px
+}
+#setup p{
+  color:#4b5563;
+  margin-bottom:12px
+}
+#name{
+  width:100%;
+  box-sizing:border-box;
+  padding:13px 14px;
+  border:1px solid #cbd5e1;
+  border-radius:10px;
+  font:inherit;
+  margin-bottom:12px
+}
+#setup .primary{
+  width:100%;
+  padding:13px 18px;
+  border-radius:10px
+}
+#student .board{
+  margin:24px auto
+}
+#student .message{
+  min-height:28px;
+  color:#374151
+}
+#student .keyboard{
+  margin-top:18px
+}
+#student .key{
+  border-radius:7px;
+  font-size:13px;
+  font-weight:700;
+  padding:0 5px
+}
+#student .result-card{
+  margin:26px auto 4px;
+  padding:22px;
+  text-align:left;
+  background:#f8fafc;
+  border:1px solid #e2e8f0;
+  border-radius:16px
+}
+#student .result-card h2{
+  margin:0 0 18px;
+  text-align:center;
+  font-size:22px
+}
+#student .result-section{
+  padding:14px 0;
+  border-top:1px solid #e2e8f0
+}
+#student .result-section:first-of-type{
+  border-top:0;
+  padding-top:0
+}
+#student .result-label{
+  display:block;
+  margin-bottom:7px;
+  color:#475569;
+  font-size:12px;
+  font-weight:800;
+  letter-spacing:.08em;
+  text-transform:uppercase
+}
+#student .result-content{
+  color:#17202a;
+  line-height:1.65;
+  white-space:pre-line;
+  overflow-wrap:anywhere
+}
+#student .result-translation{
+  font-size:16px;
+  font-weight:600
+}
+#student .result-example{
+  font-style:italic
+}
+#student .result-card .result-example{
+  color:#334155
 }
 .sub{
   color:#6b7280
@@ -1206,6 +1307,7 @@ g:"",
 gs:[],
 cs:[],
 done:false,
+checking:false,
 x:x
 };
 
@@ -1244,7 +1346,7 @@ keys.innerHTML="";
 [
 "QWERTYUIOP",
 "ASDFGHJKL",
-"ZXCVBNM"
+"ZXCVBNM" + [...new Set([...S.w].filter(ch => !/[A-Z]/i.test(ch)))].join("")
 ].forEach(
 (r,j)=>{
 
@@ -1311,7 +1413,7 @@ drawBoard();
 
 function pressKey(k){
 
-  if(S.done || !S.w) return;
+  if(S.done || S.checking || !S.w) return;
 
   if(k==="⌫"){
 
@@ -1322,11 +1424,11 @@ function pressKey(k){
     guess();
 
   }else if(
-    /^[A-Z]$/.test(k) &&
+    /^[A-ZÀ-ÖØ-Ý]$/i.test(k) &&
     S.g.length<S.w.length
   ){
 
-    S.g+=k;
+    S.g+=k.toLocaleUpperCase();
 
   }
 
@@ -1338,7 +1440,7 @@ function pressKey(k){
 // Permette di usare la tastiera fisica del computer
 document.addEventListener("keydown", function(event) {
 
-  if(S.done || !S.w) return;
+  if(S.done || S.checking || !S.w) return;
 
   // Non intercetta i tasti mentre si scrive nei campi
   const tag = event.target.tagName;
@@ -1360,7 +1462,7 @@ document.addEventListener("keydown", function(event) {
   }
 
   // Lettere dalla tastiera fisica
-  if(/^[a-zA-Z]$/.test(event.key)) {
+  if(/^[a-zA-ZÀ-ÖØ-Ý]$/i.test(event.key)) {
     pressKey(event.key.toUpperCase());
   }
 
@@ -1424,10 +1526,80 @@ return a;
 
 
 /* =====================================================
+   CONTROLLO DIZIONARIO
+   Verifica la parola nella versione linguistica
+   corrispondente di Wiktionary.
+===================================================== */
+
+const dictionaryCache = new Map();
+
+const dictionarySites = {
+  "English":"en",
+  "Italiano":"it",
+  "Español":"es"
+};
+
+async function isDictionaryWord(word, language){
+  const site = dictionarySites[language];
+
+  if(!site) return null;
+
+  const cacheKey = site + ":" + word.toLocaleLowerCase();
+
+  if(dictionaryCache.has(cacheKey)){
+    return dictionaryCache.get(cacheKey);
+  }
+
+  const url =
+    "https://" + site + ".wiktionary.org/w/api.php" +
+    "?action=query&format=json&origin=*&redirects=1" +
+    "&prop=categories&cllimit=max&titles=" +
+    encodeURIComponent(word.toLocaleLowerCase());
+
+  try{
+    const response = await fetch(url);
+
+    if(!response.ok){
+      throw new Error("Dictionary request failed: " + response.status);
+    }
+
+    const data = await response.json();
+    const pages = Object.values(data?.query?.pages || {});
+    const existingPage = pages.find(page => !("missing" in page));
+
+    const categoryNames = (existingPage?.categories || [])
+      .map(category => category.title.toLocaleLowerCase());
+
+    // Accetta voci con una categoria grammaticale e scarta
+    // quelle classificate come nomi propri o abbreviazioni.
+    const forbiddenCategory =
+      /proper nouns?|abbreviations?|acronyms?|initialisms?|nomi propri|abbreviazioni|sigle|nombres propios|abreviaturas|acrónimos/i;
+
+    const lexicalCategory =
+      /nouns?|noun forms?|verbs?|verb forms?|adjectives?|adverbs?|interjections?|pronouns?|prepositions?|conjunctions?|determiners?|numerals?|sostantivi?|nomi|verbi|aggettivi|avverbi|interiezioni|pronomi|preposizioni|congiunzioni|numerali|sustantivos?|verbos|adjetivos?|adverbios|interjecciones|pronombres|preposiciones|conjunciones|determinantes|numerales/i;
+
+    const valid =
+      !!existingPage &&
+      !categoryNames.some(category => forbiddenCategory.test(category)) &&
+      categoryNames.some(category => lexicalCategory.test(category));
+
+    dictionaryCache.set(cacheKey, valid);
+    return valid;
+
+  }catch(error){
+    console.error("Errore controllo dizionario:", error);
+    return null;
+  }
+}
+
+
+/* =====================================================
    TENTATIVO
 ===================================================== */
 
 async function guess(){
+
+if(S.done || S.checking) return;
 
 if(S.g.length!==S.w.length){
 
@@ -1439,6 +1611,25 @@ return;
 }
 
 const g=S.g;
+S.checking=true;
+msg.textContent="Controllo la parola nel dizionario...";
+
+const dictionaryResult =
+  await isDictionaryWord(g, S.x.language);
+
+S.checking=false;
+
+if(dictionaryResult === false){
+  msg.textContent =
+    "Questa parola non risulta nel dizionario. Correggila: non hai perso un tentativo.";
+  return;
+}
+
+if(dictionaryResult === null){
+  msg.textContent =
+    "Non riesco a consultare il dizionario in questo momento. Riprova tra poco: il tentativo non è stato conteggiato.";
+  return;
+}
 
 const c=
 evaluateGuess(g,S.w);
@@ -1483,21 +1674,29 @@ console.error(r.error);
 
 result.innerHTML=
 `
-<h2>
-${win ? "🎉 Correct!" :
-"La parola era: "+E(S.w)}
-</h2>
+<div class="result-card">
+  <h2>${win ? "🎉 Correct!" : "La parola era: " + E(S.w)}</h2>
 
-<div class="hint">
+  ${S.x.definition ? `
+    <section class="result-section">
+      <span class="result-label">Definition</span>
+      <div class="result-content">${E(S.x.definition)}</div>
+    </section>
+  ` : ""}
 
-${E(S.x.definition || "")}
+  ${S.x.translation ? `
+    <section class="result-section">
+      <span class="result-label">Traduzione</span>
+      <div class="result-content result-translation">🇮🇹 ${E(S.x.translation)}</div>
+    </section>
+  ` : ""}
 
-${S.x.translation ?
-"<br>🇮🇹 "+E(S.x.translation) : ""}
-
-${S.x.example ?
-"<br><i>"+E(S.x.example)+"</i>" : ""}
-
+  ${S.x.example ? `
+    <section class="result-section">
+      <span class="result-label">Example</span>
+      <div class="result-content result-example">${E(S.x.example)}</div>
+    </section>
+  ` : ""}
 </div>
 `;
 
